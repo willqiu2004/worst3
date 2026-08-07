@@ -1,0 +1,20 @@
+# Python
+backend-flask/.venv/
+backend-flask/.packages/
+backend-flask/.env
+backend-flask/data/chroma/
+backend-flask/data/rag_uploads/
+backend-flask/data/embedding_models/
+**/__pycache__/
+*.py[cod]
+
+# Frontend
+frontend-xai-base/node_modules/
+frontend-xai-base/dist/
+npm-debug.log*
+
+# Local files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

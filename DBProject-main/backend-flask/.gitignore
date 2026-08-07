@@ -1,0 +1,10 @@
+.venv/
+.packages/
+__pycache__/
+*.py[cod]
+*.log
+.env
+data/chroma/
+data/rag_uploads/
+data/embedding_models/
+data/.flask_secret_key

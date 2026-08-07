@@ -1,0 +1,23 @@
+Flask>=2.3,<4
+Flask-Cors>=4,<7
+PyMySQL>=1.1,<2
+Werkzeug>=2.3,<4
+tzdata>=2024.1
+python-dotenv>=1,<2
+
+# RAG / DeepSeek integrations
+# langchain-deepseek：官方 DeepSeek 地址；langchain-openai：APIYi 等兼容地址。
+# langchain-huggingface + sentence-transformers：本地 BGE Embedding。
+# langchain-chroma + chromadb：持久化向量检索。
+# pypdf / docx2txt：管理员上传知识文件的文本解析。
+langchain>=1,<2
+langchain-community>=0.4,<1
+langchain-deepseek>=1,<2
+langchain-openai>=1,<2
+langchain-chroma>=1,<2
+langchain-huggingface>=1,<2
+langchain-text-splitters>=1,<2
+chromadb>=1,<2
+sentence-transformers>=3,<6
+pypdf>=5,<7
+docx2txt>=0.9,<1
