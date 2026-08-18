@@ -88,6 +88,9 @@
             <el-table-column label="执业说明" min-width="180" show-overflow-tooltip>
               <template slot-scope="scope">{{ doctorValue(scope.row, 'practiceInfo', 'practice_info') || '-' }}</template>
             </el-table-column>
+            <el-table-column label="资质材料" width="125">
+              <template slot-scope="scope"><el-button type="text" @click="openCredential(scope.row)">查看原件 / OCR</el-button></template>
+            </el-table-column>
             <el-table-column label="审核状态" width="100">
               <template slot-scope="scope">
                 <el-tag size="mini" :type="auditType(auditStatus(scope.row))">{{ auditText(auditStatus(scope.row)) }}</el-tag>
@@ -112,6 +115,9 @@
         <p><span>执业机构</span>{{ doctorValue(auditDoctor, 'institution') || '-' }}</p>
         <p><span>专业 / 职称</span>{{ doctorValue(auditDoctor, 'specialty') || '-' }}</p>
         <p><span>执业说明</span>{{ doctorValue(auditDoctor, 'practiceInfo', 'practice_info') || '-' }}</p>
+        <p><span>OCR 证号</span>{{ doctorValue(auditDoctor, 'ocrLicenseNo', 'ocr_license_no') || '未自动提取' }}</p>
+        <p><span>OCR 机构</span>{{ doctorValue(auditDoctor, 'ocrInstitution', 'ocr_institution') || '未自动提取' }}</p>
+        <el-button size="small" icon="el-icon-picture-outline" @click="openCredential(auditDoctor)">查看资质原件与完整识别文本</el-button>
       </div>
       <el-input
         v-model.trim="auditRemark"
@@ -125,6 +131,11 @@
         <el-button @click="auditVisible = false">取消</el-button>
         <el-button :type="auditApproved ? 'primary' : 'danger'" :loading="auditing" @click="submitAudit">确认</el-button>
       </span>
+    </el-dialog>
+    <el-dialog title="医生资质核验" :visible.sync="credentialVisible" width="720px">
+      <img v-if="credentialUrl" :src="credentialUrl" class="credential-image" alt="医生资质原件">
+      <h4>OCR 识别文字</h4>
+      <pre class="ocr-text">{{ credentialDoctor ? doctorValue(credentialDoctor, 'ocrText', 'ocr_text') || '未识别到文字' : '' }}</pre>
     </el-dialog>
   </div>
 </template>
@@ -149,7 +160,10 @@ export default {
       auditApproved: true,
       auditDoctor: null,
       auditRemark: '',
-      auditing: false
+      auditing: false,
+      credentialVisible: false,
+      credentialDoctor: null,
+      credentialUrl: ''
     }
   },
   computed: {
@@ -162,6 +176,12 @@ export default {
     this.loadDoctors()
   },
   methods: {
+    openCredential: function (doctor) {
+      var userId = doctor.userId || doctor.user_id || idOf(doctor)
+      this.credentialDoctor = doctor
+      this.credentialUrl = '/api/admin/doctors/' + userId + '/credential'
+      this.credentialVisible = true
+    },
     displayDateTime: displayDateTime,
     normalizeRole: normalizeRole,
     roleText: function (role) { return roleLabel(normalizeRole(role)) },
@@ -287,4 +307,6 @@ export default {
   flex: 0 0 90px;
   color: #697a73;
 }
+.credential-image { display: block; max-width: 100%; max-height: 480px; margin: 0 auto 16px; border-radius: 8px; }
+.ocr-text { max-height: 220px; overflow: auto; padding: 12px; white-space: pre-wrap; line-height: 1.7; background: #f4f8f6; border-radius: 8px; }
 </style>

@@ -1,3 +1,4 @@
+import json
 import click
 from flask import Flask, g, request, session
 from flask_cors import CORS
@@ -6,7 +7,7 @@ from werkzeug.exceptions import HTTPException
 
 from .authz import load_session_user
 from .config import Config
-from .db import execute
+from .db import execute, query_one
 from .utils import APIError, ERROR_CODES, fail, local_now, ok
 
 
@@ -15,12 +16,95 @@ PUBLIC_PATHS = {
     "/api/auth/register",
     "/api/auth/login",
     "/api/auth/forgot-password",
+    "/api/auth/doctor-credential/ocr",
 }
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 PASSWORD_CHANGE_PATHS = {
     "/api/auth/change-password",
     "/api/auth/logout",
 }
+
+
+def _business_audit_entry(response):
+    """把技术路由转换为管理员能直接理解的中文业务审计记录。"""
+    endpoint = request.endpoint or "unknown"
+    payload = request.get_json(silent=True) or {}
+    response_payload = response.get_json(silent=True) or {}
+    data = response_payload.get("data") or {}
+    target_id = None
+    target_type = "系统"
+    action = "执行了系统操作"
+    detail = response_payload.get("msg") or "操作成功"
+
+    if endpoint == "admin.update_user_status":
+        target_id = request.view_args.get("user_id")
+        target = query_one("SELECT name,phone FROM `user` WHERE id=%s", (target_id,)) or {}
+        status = payload.get("status")
+        action = ("停用了" if status == "disabled" else "恢复了") + f"用户“{target.get('name') or target.get('phone') or target_id}”的账号"
+        target_type = "用户账号"
+        detail = f"账号状态修改为：{'停用' if status == 'disabled' else '正常'}"
+    elif endpoint == "admin.audit_doctor":
+        target_id = request.view_args.get("user_id")
+        target = query_one("SELECT name,phone FROM `user` WHERE id=%s", (target_id,)) or {}
+        approved = payload.get("auditStatus") == "approved"
+        action = ("通过了" if approved else "拒绝了") + f"医生“{target.get('name') or target.get('phone') or target_id}”的认证"
+        target_type = "医生审核"
+        detail = f"审核结果：{'通过' if approved else '拒绝'}"
+        if payload.get("auditReason"):
+            detail += f"；审核说明：{payload['auditReason']}"
+    elif endpoint in {"admin.create_medicine", "admin.create_medicine_variety"}:
+        name = data.get("name") or payload.get("name") or "未命名药品"
+        target_id = data.get("id")
+        count = data.get("variantCount") or 1
+        action = f"新增了药品“{name}”"
+        target_type = "药品信息"
+        detail = f"药品名称：{name}；分类：{data.get('category') or payload.get('category') or '-'}；新增规格数：{count}"
+    elif endpoint == "admin.update_medicine":
+        target_id = request.view_args.get("medicine_id")
+        medicine = query_one("SELECT name,specification,category,status FROM medicine WHERE id=%s", (target_id,)) or {}
+        action = f"修改了药品“{medicine.get('name') or target_id}”"
+        target_type = "药品信息"
+        changes = []
+        labels = {"name": "名称", "specification": "规格", "category": "分类", "status": "状态"}
+        for key, label in labels.items():
+            if key in payload:
+                value_text = {"active": "启用", "inactive": "停用"}.get(payload[key], payload[key])
+                changes.append(f"{label}改为“{value_text}”")
+        detail = "；".join(changes) or f"当前规格：{medicine.get('specification') or '-'}"
+    elif endpoint == "admin.delete_medicine":
+        target_id = request.view_args.get("medicine_id")
+        name = data.get("name") or target_id
+        specification = data.get("specification") or "-"
+        action = f"删除了药品“{name}”"
+        target_type = "药品信息"
+        detail = f"删除规格：{specification}；关联的同服禁忌规则已级联删除，历史计划保留药品名称快照"
+    elif endpoint == "admin_rag.upload_document":
+        target_id = data.get("id")
+        document_name = data.get("documentName") or data.get("document_name") or request.form.get("documentName") or "未命名文件"
+        action = f"上传了 RAG 知识文件“{document_name}”"
+        target_type = "RAG 知识库"
+        detail = f"资料类型：{request.form.get('documentType') or '-'}；关联药品：{request.form.get('medicineName') or '-'}；来源：{request.form.get('source') or '-'}"
+    elif endpoint and endpoint.startswith("admin_rag."):
+        target_id = (request.view_args or {}).get("document_id")
+        verb = {"enable_document": "启用了", "disable_document": "停用了", "reparse_document": "重新解析了", "delete_document": "删除了"}.get(endpoint.split(".")[-1], "维护了")
+        action = f"{verb} RAG 知识文件（编号 {target_id or '-'}）"
+        target_type = "RAG 知识库"
+    elif endpoint == "auth.update_profile":
+        action = "修改了自己的邮箱"
+        target_type = "个人资料"
+        detail = f"新邮箱：{payload.get('email') or '未填写'}"
+    elif endpoint == "auth.change_password":
+        action = "修改了自己的登录密码"
+        target_type = "账号安全"
+        detail = "密码已安全更新，日志不记录密码内容"
+    else:
+        endpoint_names = {
+            "auth.register": "注册了新账号", "auth.logout": "退出了系统",
+            "medicine.create_plan": "新增了用药计划", "medicine.update_plan": "修改了用药计划",
+        }
+        action = endpoint_names.get(endpoint, "完成了一项系统操作")
+        target_type = "其他"
+    return action[:100], target_type[:50], target_id, detail[:500]
 
 
 def create_app(config_object=Config):
@@ -98,20 +182,11 @@ def create_app(config_object=Config):
             return response
         user = getattr(g, "current_user", None)
         user_id = user.get("id") if user else session.get("userId")
-        path_parts = request.path.strip("/").split("/")
-        target_type = (
-            path_parts[2]
-            if len(path_parts) > 2 and path_parts[1] == "admin"
-            else (path_parts[1] if len(path_parts) > 1 else "api")
-        )
-        target_id = next(
-            (int(part) for part in reversed(path_parts) if part.isdigit()),
-            None,
-        )
         # 不直接信任可由客户端伪造的 X-Forwarded-For；反向代理部署时应在
         # 受控入口使用 ProxyFix，再由 request.remote_addr 提供可信来源。
         ip_address = str(request.remote_addr or "")[:45] or None
         try:
+            action, target_type, target_id, detail = _business_audit_entry(response)
             execute(
                 """
                 INSERT INTO operation_log(
@@ -122,12 +197,12 @@ def create_app(config_object=Config):
                 """,
                 (
                     user_id,
-                    request.endpoint or "unknown",
+                    action,
                     request.method,
                     request.path,
                     target_type,
                     target_id,
-                    f"{request.endpoint or 'unknown'} · HTTP {response.status_code}",
+                    detail,
                     ip_address,
                 ),
             )

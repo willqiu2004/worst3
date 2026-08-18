@@ -4,6 +4,8 @@ PyMySQL>=1.1,<2
 Werkzeug>=2.3,<4
 tzdata>=2024.1
 python-dotenv>=1,<2
+Pillow>=10,<12
+pytesseract>=0.3.10,<1
 
 # RAG / DeepSeek integrations
 # langchain-deepseek：官方 DeepSeek 地址；langchain-openai：APIYi 等兼容地址。

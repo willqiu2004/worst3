@@ -201,6 +201,32 @@ def _plan_values(payload, *, current=None, cursor):
     }
 
 
+def _reject_contraindicated_plan(cursor, elder_id, fields, exclude_plan_id=None):
+    if not fields.get("medicine_id"):
+        return
+    sql = """
+        SELECT p.id,p.medicine_name,p.specification,i.description
+        FROM medication_plan p
+        JOIN medicine_interaction i
+          ON (i.medicine_a_id=LEAST(p.medicine_id,%s)
+          AND i.medicine_b_id=GREATEST(p.medicine_id,%s))
+        WHERE p.elder_id=%s AND p.status='active'
+          AND i.severity='contraindicated'
+          AND p.start_date<=%s AND p.end_date>=%s
+    """
+    params = [fields["medicine_id"], fields["medicine_id"], elder_id, fields["end_date"], fields["start_date"]]
+    if exclude_plan_id:
+        sql += " AND p.id<>%s"
+        params.append(exclude_plan_id)
+    conflict = query_one(sql, tuple(params))
+    if conflict:
+        raise APIError(
+            f"禁止与“{conflict['medicine_name']}（{conflict['specification']}）”同期服用：{conflict['description']}",
+            code="medicine_contraindication",
+            status=409,
+        )
+
+
 def _plan_for_access(plan_id, *, manage=False):
     plan = get_plan(int_value(plan_id, field_name="planId", minimum=1, required=True))
     if manage:
@@ -365,6 +391,7 @@ def create_plan():
     times = _normalize_times(value(payload, "times"), required=True)
     with db_cursor(commit=True) as cursor:
         fields = _plan_values(payload, cursor=cursor)
+        _reject_contraindicated_plan(cursor, elder_id, fields)
         cursor.execute(
             """
             INSERT INTO medication_plan(
@@ -413,6 +440,7 @@ def update_plan(plan_id):
     with db_cursor(commit=True) as cursor:
         current = _lock_plan_for_manage(cursor, plan_id)
         fields = _plan_values(payload, current=current, cursor=cursor)
+        _reject_contraindicated_plan(cursor, current["elder_id"], fields, plan_id)
         cursor.execute(
             """
             UPDATE medication_plan

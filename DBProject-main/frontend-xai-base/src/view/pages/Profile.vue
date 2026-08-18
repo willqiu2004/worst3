@@ -13,7 +13,7 @@
     <div class="page-heading">
       <div>
         <h1>个人资料</h1>
-        <p>维护姓名、性别、年龄、邮箱和紧急联系人。</p>
+        <p>查看注册身份资料；注册后仅邮箱可以修改。</p>
       </div>
       <el-button icon="el-icon-lock" @click="passwordVisible = true">修改密码</el-button>
     </div>
@@ -38,7 +38,7 @@
       <el-card shadow="never" v-loading="loading">
         <div slot="header" class="card-title">
           <span>资料信息</span>
-          <span class="muted small">手机号是登录与绑定标识，暂不在此修改</span>
+          <span class="muted small">姓名、性别、年龄、手机号及身份资料注册后不可修改</span>
         </div>
         <el-form ref="profileForm" :model="form" :rules="rules" label-width="100px">
           <div class="form-grid">
@@ -46,57 +46,51 @@
               <el-input v-model="form.phone" disabled></el-input>
             </el-form-item>
             <el-form-item label="姓名" prop="name">
-              <el-input v-model.trim="form.name" maxlength="30"></el-input>
+              <el-input v-model="form.name" disabled></el-input>
             </el-form-item>
             <el-form-item label="性别">
-              <el-select v-model="form.gender" class="full-width" clearable>
+              <el-select v-model="form.gender" class="full-width" disabled>
                 <el-option label="男" value="male"></el-option>
                 <el-option label="女" value="female"></el-option>
                 <el-option label="其他 / 不便说明" value="unknown"></el-option>
               </el-select>
             </el-form-item>
             <el-form-item label="年龄">
-              <el-input-number v-model="form.age" :min="1" :max="120" controls-position="right"></el-input-number>
+              <el-input-number v-model="form.age" :min="1" :max="120" controls-position="right" disabled></el-input-number>
             </el-form-item>
             <el-form-item label="邮箱" prop="email">
               <el-input v-model.trim="form.email" maxlength="80"></el-input>
             </el-form-item>
             <el-form-item label="紧急联系人" prop="emergencyContact">
-              <el-input v-model.trim="form.emergencyContact" maxlength="60" placeholder="姓名及联系电话"></el-input>
+              <el-input v-model="form.emergencyContact" disabled></el-input>
             </el-form-item>
           </div>
           <template v-if="user.role === 'doctor'">
             <el-divider content-position="left">执业信息</el-divider>
             <el-alert
-              title="执业信息单独提交"
-              description="只有点击“提交执业资料复审”才会更新执业信息；更新后认证状态将重新变为待审核。"
+              title="执业信息已锁定"
+              description="执业证号、机构、专业及执业说明属于注册认证资料，注册后不可自行修改。如确需更正，请联系管理员线下核验。"
               type="info"
               :closable="false"
               show-icon>
             </el-alert>
             <div class="form-grid">
               <el-form-item label="执业证号" prop="licenseNumber">
-                <el-input v-model.trim="form.licenseNumber" maxlength="50"></el-input>
+                <el-input v-model="form.licenseNumber" disabled></el-input>
               </el-form-item>
               <el-form-item label="执业机构" prop="institution">
-                <el-input v-model.trim="form.institution" maxlength="80"></el-input>
+                <el-input v-model="form.institution" disabled></el-input>
               </el-form-item>
             </div>
             <el-form-item label="专业 / 职称">
-              <el-input v-model.trim="form.specialty" maxlength="80"></el-input>
+              <el-input v-model="form.specialty" disabled></el-input>
             </el-form-item>
             <el-form-item label="执业说明">
-              <el-input v-model.trim="form.practiceInfo" type="textarea" :rows="3" maxlength="500" show-word-limit></el-input>
+              <el-input v-model="form.practiceInfo" type="textarea" :rows="3" disabled></el-input>
             </el-form-item>
           </template>
           <el-form-item>
-            <el-button type="primary" :loading="saving" @click="save">保存基本资料</el-button>
-            <el-button
-              v-if="user.role === 'doctor'"
-              :loading="savingDoctor"
-              @click="saveDoctorProfile">
-              提交执业资料复审
-            </el-button>
+            <el-button type="primary" :loading="saving" @click="save">保存邮箱</el-button>
           </el-form-item>
         </el-form>
       </el-card>
@@ -154,7 +148,6 @@ export default {
       },
       loading: false,
       saving: false,
-      savingDoctor: false,
       passwordVisible: false,
       changingPassword: false,
       passwordForm: {
@@ -162,21 +155,11 @@ export default {
         newPassword: '',
         confirmPassword: ''
       },
-      originalDoctorProfile: {
-        licenseNumber: '',
-        institution: '',
-        specialty: '',
-        practiceInfo: ''
-      },
       rules: {
-        name: [{ required: true, message: '请输入姓名', trigger: 'blur' }],
         email: [
           { required: true, message: '请输入邮箱', trigger: 'blur' },
           { type: 'email', message: '邮箱格式不正确', trigger: 'blur' }
-        ],
-        emergencyContact: [{ required: true, message: '请输入紧急联系人', trigger: 'blur' }],
-        licenseNumber: [{ required: true, message: '请输入执业证号', trigger: 'blur' }],
-        institution: [{ required: true, message: '请输入执业机构', trigger: 'blur' }]
+        ]
       }
     }
   },
@@ -212,66 +195,17 @@ export default {
       this.$refs.profileForm.validate(function (valid) {
         if (!valid) return
         var payload = {
-          name: this.form.name,
-          gender: this.form.gender,
-          age: this.form.age,
-          email: this.form.email,
-          emergencyContact: this.form.emergencyContact
+          email: this.form.email
         }
         this.saving = true
         patch('/auth/profile', payload).then(function (data) {
           this.applyProfile(data || payload)
-          this.$message.success('个人资料已保存')
+          this.$message.success('邮箱已保存')
         }.bind(this)).catch(function (error) {
           this.$message.error(error.message)
         }.bind(this)).finally(function () {
           this.saving = false
         }.bind(this))
-      }.bind(this))
-    },
-    doctorSnapshot: function () {
-      return {
-        licenseNumber: String(this.form.licenseNumber || '').trim(),
-        institution: String(this.form.institution || '').trim(),
-        specialty: String(this.form.specialty || '').trim(),
-        practiceInfo: String(this.form.practiceInfo || '').trim()
-      }
-    },
-    saveDoctorProfile: function () {
-      var values = this.doctorSnapshot()
-      if (!values.licenseNumber) {
-        this.$message.warning('请输入执业证号')
-        return
-      }
-      if (!values.institution) {
-        this.$message.warning('请输入执业机构')
-        return
-      }
-      if (JSON.stringify(values) === JSON.stringify(this.originalDoctorProfile)) {
-        this.$message.info('执业信息没有变化，无需重新提交审核')
-        return
-      }
-      this.$confirm(
-        '提交后认证状态会重新变为待审核，审核期间不能查看患者数据。确认提交吗？',
-        '提交执业资料复审',
-        { type: 'warning', confirmButtonText: '确认提交', cancelButtonText: '取消' }
-      ).then(function () {
-        this.savingDoctor = true
-        return patch('/auth/profile', {
-          doctorProfile: {
-            licenseNo: values.licenseNumber,
-            institution: values.institution,
-            specialty: values.specialty,
-            practiceInfo: values.practiceInfo
-          }
-        })
-      }.bind(this)).then(function (data) {
-        this.applyProfile(data)
-        this.$message.success('执业资料已提交，请等待管理员复审')
-      }.bind(this)).catch(function (error) {
-        if (error !== 'cancel' && error !== 'close') this.$message.error(error.message || '提交失败')
-      }.bind(this)).finally(function () {
-        this.savingDoctor = false
       }.bind(this))
     },
     applyProfile: function (data) {
@@ -297,7 +231,6 @@ export default {
           ? (data.auditReason || data.audit_reason || this.form.auditReason || '')
           : (doctor.auditReason || doctor.audit_reason || '')
       }
-      this.originalDoctorProfile = this.doctorSnapshot()
       this.user = setCurrentUser(Object.assign({}, this.user, data)) || this.user
     },
     changePassword: function () {

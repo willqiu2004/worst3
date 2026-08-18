@@ -29,6 +29,55 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 老人端全局大字模式：不仅放大正文，也同步扩大表单、按钮、表格与提示。 */
+html.elder-large-font {
+  font-size: 20px;
+}
+
+html.elder-large-font body,
+html.elder-large-font .el-button,
+html.elder-large-font .el-input__inner,
+html.elder-large-font .el-textarea__inner,
+html.elder-large-font .el-select-dropdown__item,
+html.elder-large-font .el-form-item__label,
+html.elder-large-font .el-table,
+html.elder-large-font .el-tabs__item,
+html.elder-large-font .el-menu-item,
+html.elder-large-font .el-message,
+html.elder-large-font .el-notification {
+  font-size: 18px;
+}
+
+html.elder-large-font .page-heading h1 {
+  font-size: 32px;
+}
+
+html.elder-large-font .page-heading p,
+html.elder-large-font .muted,
+html.elder-large-font .form-tip,
+html.elder-large-font .table-sub {
+  font-size: 17px;
+}
+
+html.elder-large-font .el-input__inner,
+html.elder-large-font .el-button {
+  min-height: 46px;
+}
+
+html.elder-large-font .el-table td,
+html.elder-large-font .el-table th {
+  padding-top: 16px;
+  padding-bottom: 16px;
+}
+
+html.elder-large-font .metric-label {
+  font-size: 18px;
+}
+
+html.elder-large-font .metric-value {
+  font-size: 40px;
+}
+
 * {
   box-sizing: border-box;
 }
