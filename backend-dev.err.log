@@ -1,0 +1,6 @@
+Traceback (most recent call last):
+  File "C:\Users\BaseAI\Desktop\Design\worst3\DBProject-main\backend-flask\run.py", line 9, in <module>
+    from app import create_app
+  File "C:\Users\BaseAI\Desktop\Design\worst3\DBProject-main\backend-flask\app\__init__.py", line 4, in <module>
+    from flask_cors import CORS
+ImportError: cannot import name 'CORS' from 'flask_cors' (unknown location)

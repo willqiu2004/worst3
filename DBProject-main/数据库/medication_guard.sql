@@ -23,6 +23,7 @@ DROP TABLE IF EXISTS `medication_record`;
 DROP TABLE IF EXISTS `medication_task`;
 DROP TABLE IF EXISTS `medication_time`;
 DROP TABLE IF EXISTS `medication_plan`;
+DROP TABLE IF EXISTS `medicine_interaction`;
 DROP TABLE IF EXISTS `medicine`;
 DROP TABLE IF EXISTS `doctor_patient_relation`;
 DROP TABLE IF EXISTS `family_relation`;
@@ -117,7 +118,7 @@ CREATE TABLE `medicine` (
   `name` VARCHAR(100) NOT NULL COMMENT '药品通用名称',
   `specification` VARCHAR(100) NOT NULL COMMENT '规格',
   `category` VARCHAR(80) NOT NULL COMMENT '基础药品分类',
-  `barcode` VARCHAR(80) DEFAULT NULL COMMENT '条码或批准文号',
+  `barcode` VARCHAR(255) DEFAULT NULL COMMENT '商品条码、二维码内容或药品追溯码',
   `description` VARCHAR(500) DEFAULT NULL,
   `status` ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
   `created_by` BIGINT UNSIGNED DEFAULT NULL,
@@ -125,11 +126,29 @@ CREATE TABLE `medicine` (
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_medicine_barcode` (`barcode`),
+  UNIQUE KEY `uk_medicine_name_specification` (`name`, `specification`),
   KEY `idx_medicine_name` (`name`),
   KEY `idx_medicine_category_status` (`category`, `status`),
   CONSTRAINT `fk_medicine_creator`
     FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='药品基础信息及分类';
+
+CREATE TABLE `medicine_interaction` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `medicine_a_id` BIGINT UNSIGNED NOT NULL,
+  `medicine_b_id` BIGINT UNSIGNED NOT NULL,
+  `severity` ENUM('contraindicated','caution') NOT NULL DEFAULT 'contraindicated',
+  `description` VARCHAR(500) NOT NULL,
+  `created_by` BIGINT UNSIGNED DEFAULT NULL,
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_medicine_interaction_pair` (`medicine_a_id`,`medicine_b_id`),
+  CONSTRAINT `fk_interaction_medicine_a` FOREIGN KEY (`medicine_a_id`) REFERENCES `medicine` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_interaction_medicine_b` FOREIGN KEY (`medicine_b_id`) REFERENCES `medicine` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_interaction_creator` FOREIGN KEY (`created_by`) REFERENCES `user` (`id`) ON DELETE SET NULL,
+  CONSTRAINT `chk_interaction_order` CHECK (`medicine_a_id` < `medicine_b_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='药品同服禁忌与相互作用';
 
 CREATE TABLE `medication_plan` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,

@@ -1,0 +1,12 @@
+
+> smart-medicine-box-web@1.0.0 dev
+> webpack-dev-server --inline --progress --config build/webpack.dev.conf.js
+
+ DONE  Compiled successfully in 55821ms10:15:16
+
+ I  Your application is running here: http://localhost:7081
+ WAIT  Compiling...11:31:39
+
+ DONE  Compiled successfully in 1423ms11:31:41
+
+ I  Your application is running here: http://localhost:7081

@@ -1,4 +1,6 @@
-from flask import Blueprint, request
+from pathlib import Path
+
+from flask import Blueprint, current_app, request, send_file
 from pymysql.err import IntegrityError
 
 from .authz import current_user, roles_required
@@ -131,6 +133,7 @@ def admin_doctors():
         f"""
         SELECT u.id AS user_id,u.phone,u.name,u.gender,u.age,u.email,u.status,
                p.license_no,p.institution,p.specialty,p.practice_info,
+               p.credential_original_name,p.ocr_text,p.ocr_license_no,p.ocr_institution,
                p.audit_status,p.audit_reason,p.audited_by,p.audited_at,
                p.created_at,p.updated_at,a.name AS auditor_name
         FROM `user` u
@@ -151,6 +154,19 @@ def admin_doctors():
             "total": int((total or {}).get("total") or 0),
         }
     )
+
+
+@admin_bp.get("/doctors/<int:user_id>/credential")
+@roles_required("admin")
+def doctor_credential_file(user_id):
+    row = query_one("SELECT credential_file_path,credential_original_name FROM doctor_profile WHERE user_id=%s", (user_id,))
+    if not row or not row.get("credential_file_path"):
+        raise APIError("医生未上传资质文件", code="not_found", status=404)
+    base = Path(current_app.config["DOCTOR_CREDENTIAL_UPLOAD_DIRECTORY"]).resolve()
+    target = Path(row["credential_file_path"]).resolve()
+    if target.parent != base or not target.is_file():
+        raise APIError("资质文件不存在", code="not_found", status=404)
+    return send_file(target, download_name=row.get("credential_original_name") or target.name)
 
 
 @admin_bp.post("/doctors/<int:user_id>/audit")
@@ -232,6 +248,36 @@ def admin_medicines():
     return ok(query_all(sql, tuple(params)))
 
 
+@admin_bp.get("/medicines/scan")
+@roles_required("admin")
+def scan_medicine_code():
+    """识别扫码值并优先匹配本地药品；外部追溯码只作为待核验原始值。"""
+    code = str(request.args.get("code") or "").strip()
+    if not code or len(code) > 255:
+        raise APIError("扫码内容不能为空且不能超过 255 个字符")
+    medicine = query_one(
+        """
+        SELECT id,name,specification,category,barcode,description,status
+        FROM medicine WHERE barcode=%s LIMIT 1
+        """,
+        (code,),
+    )
+    code_type = "url" if code.lower().startswith(("http://", "https://")) else (
+        "product_barcode" if code.isdigit() and len(code) in {8, 12, 13, 14} else "traceability_or_qr"
+    )
+    return ok({
+        "code": code,
+        "codeType": code_type,
+        "matched": bool(medicine),
+        "medicine": medicine,
+        "officialAutoImportAvailable": False,
+        "verificationNotice": (
+            "已匹配本系统药品记录" if medicine else
+            "未匹配本地药品。国家药监局公开库可核验批准信息，但全国药品追溯码通常不提供公开批量映射；请核对药盒名称、批准文号、生产企业和规格后再录入。"
+        ),
+    })
+
+
 @admin_bp.post("/medicines")
 @roles_required("admin")
 def create_medicine():
@@ -244,7 +290,7 @@ def create_medicine():
         max_length=100,
     )
     category = text_value(payload, "category", required=True, max_length=80)
-    barcode = text_value(payload, "barcode", max_length=80) or None
+    barcode = text_value(payload, "barcode", max_length=255) or None
     description = text_value(payload, "description", max_length=500) or None
     try:
         with db_cursor(commit=True) as cursor:
@@ -253,36 +299,72 @@ def create_medicine():
                 INSERT INTO medicine(
                     name,specification,category,barcode,description,status,
                     created_by,created_at,updated_at
-                )
-                VALUES(%s,%s,%s,%s,%s,'active',%s,NOW(),NOW())
+                ) VALUES(%s,%s,%s,%s,%s,'active',%s,NOW(),NOW())
                 """,
-                (
-                    name,
-                    specification,
-                    category,
-                    barcode,
-                    description,
-                    current_user()["id"],
-                ),
+                (name, specification, category, barcode, description, current_user()["id"]),
             )
             medicine_id = cursor.lastrowid
     except IntegrityError as exc:
-        raise APIError("药品名称规格或条码已存在", code="conflict", status=409) from exc
+        raise APIError("同名药品的相同规格或条码已存在", code="conflict", status=409) from exc
     return ok(
-        {
-            "id": medicine_id,
-            "name": name,
-            "specification": specification,
-            "category": category,
-            "barcode": barcode,
-            "description": description,
-            "status": "active",
-        },
-        "药品已创建",
-        status=201,
+        {"id": medicine_id, "name": name, "specification": specification,
+         "category": category, "barcode": barcode, "description": description,
+         "status": "active"},
+        "药品规格已创建", status=201,
     )
 
 
+@admin_bp.post("/medicine-varieties")
+@roles_required("admin")
+def create_medicine_variety():
+    """一次创建同一种药品的多个规格，名称和分类作为品种级公共信息。"""
+    payload = json_body()
+    name = text_value(payload, "name", required=True, max_length=100)
+    category = text_value(payload, "category", required=True, max_length=80)
+    variants = value(payload, "variants", "specifications")
+    if not isinstance(variants, list) or not variants:
+        raise APIError("请至少填写一个药品规格")
+    if len(variants) > 30:
+        raise APIError("一次最多录入 30 个规格")
+    normalized = []
+    seen_specs = set()
+    seen_barcodes = set()
+    for index, item in enumerate(variants, start=1):
+        if not isinstance(item, dict):
+            raise APIError(f"第 {index} 个规格格式错误")
+        specification = text_value(item, "specification", required=True, max_length=100)
+        barcode = text_value(item, "barcode", max_length=255) or None
+        description = text_value(item, "description", max_length=500) or None
+        spec_key = specification.casefold()
+        if spec_key in seen_specs:
+            raise APIError(f"规格“{specification}”重复")
+        if barcode and barcode in seen_barcodes:
+            raise APIError(f"条码“{barcode}”重复")
+        seen_specs.add(spec_key)
+        if barcode:
+            seen_barcodes.add(barcode)
+        normalized.append((specification, barcode, description))
+    try:
+        with db_cursor(commit=True) as cursor:
+            cursor.executemany(
+                """
+                INSERT INTO medicine(
+                    name,specification,category,barcode,description,status,
+                    created_by,created_at,updated_at
+                ) VALUES(%s,%s,%s,%s,%s,'active',%s,NOW(),NOW())
+                """,
+                [
+                    (name, specification, category, barcode, description, current_user()["id"])
+                    for specification, barcode, description in normalized
+                ],
+            )
+    except IntegrityError as exc:
+        raise APIError("同名药品的相同规格或条码已存在", code="conflict", status=409) from exc
+    return ok(
+        {"name": name, "category": category, "variantCount": len(normalized)},
+        f"已录入 {len(normalized)} 个药品规格",
+        status=201,
+    )
 @admin_bp.patch("/medicines/<int:medicine_id>")
 @roles_required("admin")
 def update_medicine(medicine_id):
@@ -291,7 +373,7 @@ def update_medicine(medicine_id):
         "name": ("name", 100),
         "specification": ("specification", 100),
         "category": ("category", 80),
-        "barcode": ("barcode", 80),
+        "barcode": ("barcode", 255),
         "description": ("description", 500),
         "status": ("status", 20),
     }
@@ -341,17 +423,26 @@ def update_medicine(medicine_id):
 
 @admin_bp.delete("/medicines/<int:medicine_id>")
 @roles_required("admin")
-def disable_medicine(medicine_id):
+def delete_medicine(medicine_id):
     with db_cursor(commit=True) as cursor:
         cursor.execute(
-            "UPDATE medicine SET status='inactive',updated_at=NOW() WHERE id=%s",
+            "SELECT name,specification,category FROM medicine WHERE id=%s",
             (medicine_id,),
         )
-        if not cursor.rowcount:
-            cursor.execute("SELECT id FROM medicine WHERE id=%s", (medicine_id,))
-            if not cursor.fetchone():
-                raise APIError("药品不存在", code="not_found", status=404)
-    return ok({"id": medicine_id, "status": "inactive"}, "药品已停用")
+        medicine = cursor.fetchone()
+        if not medicine:
+            raise APIError("药品不存在", code="not_found", status=404)
+        # 同服禁忌规则随外键级联删除；用药计划、知识文档保留名称快照。
+        cursor.execute("DELETE FROM medicine WHERE id=%s", (medicine_id,))
+    return ok(
+        {
+            "id": medicine_id,
+            "name": medicine["name"],
+            "specification": medicine["specification"],
+            "category": medicine["category"],
+        },
+        f"药品“{medicine['name']}”已删除",
+    )
 
 
 @admin_bp.get("/medicine-categories")
@@ -370,6 +461,74 @@ def admin_medicine_categories():
     return ok(rows)
 
 
+@admin_bp.get("/medicine-interactions")
+@roles_required("admin")
+def medicine_interactions():
+    return ok(query_all("""
+        SELECT i.id,i.medicine_a_id,i.medicine_b_id,i.severity,i.description,
+               i.created_at,i.updated_at,
+               a.name AS medicine_a_name,a.specification AS medicine_a_specification,
+               b.name AS medicine_b_name,b.specification AS medicine_b_specification
+        FROM medicine_interaction i
+        JOIN medicine a ON a.id=i.medicine_a_id
+        JOIN medicine b ON b.id=i.medicine_b_id
+        ORDER BY FIELD(i.severity,'contraindicated','caution'),a.name,b.name
+    """))
+
+
+@admin_bp.post("/medicine-interactions")
+@roles_required("admin")
+def create_medicine_interaction():
+    payload = json_body()
+    first = int_value(value(payload, "medicineAId", "medicine_a_id"), field_name="medicineAId", minimum=1, required=True)
+    second = int_value(value(payload, "medicineBId", "medicine_b_id"), field_name="medicineBId", minimum=1, required=True)
+    if first == second:
+        raise APIError("不能把同一个药品设置为自身禁忌")
+    medicine_a_id, medicine_b_id = sorted((first, second))
+    severity = text_value(payload, "severity", required=True, max_length=20)
+    if severity not in {"contraindicated", "caution"}:
+        raise APIError("severity 只能是 contraindicated 或 caution")
+    description = text_value(payload, "description", required=True, max_length=500)
+    try:
+        with db_cursor(commit=True) as cursor:
+            cursor.execute("SELECT COUNT(*) AS total FROM medicine WHERE id IN (%s,%s)", (medicine_a_id, medicine_b_id))
+            if int(cursor.fetchone()["total"]) != 2:
+                raise APIError("所选药品不存在", code="not_found", status=404)
+            cursor.execute("""
+                INSERT INTO medicine_interaction(medicine_a_id,medicine_b_id,severity,description,created_by,created_at,updated_at)
+                VALUES(%s,%s,%s,%s,%s,NOW(),NOW())
+            """, (medicine_a_id, medicine_b_id, severity, description, current_user()["id"]))
+            interaction_id = cursor.lastrowid
+    except IntegrityError as exc:
+        raise APIError("这两个药品的同服规则已经存在", code="conflict", status=409) from exc
+    return ok({"id": interaction_id}, "同服规则已新增", status=201)
+
+
+@admin_bp.patch("/medicine-interactions/<int:interaction_id>")
+@roles_required("admin")
+def update_medicine_interaction(interaction_id):
+    payload = json_body()
+    severity = text_value(payload, "severity", required=True, max_length=20)
+    description = text_value(payload, "description", required=True, max_length=500)
+    if severity not in {"contraindicated", "caution"}:
+        raise APIError("同服风险等级错误")
+    with db_cursor(commit=True) as cursor:
+        cursor.execute("UPDATE medicine_interaction SET severity=%s,description=%s,updated_at=NOW() WHERE id=%s", (severity, description, interaction_id))
+        if not cursor.rowcount:
+            raise APIError("同服规则不存在", code="not_found", status=404)
+    return ok({"id": interaction_id}, "同服规则已更新")
+
+
+@admin_bp.delete("/medicine-interactions/<int:interaction_id>")
+@roles_required("admin")
+def delete_medicine_interaction(interaction_id):
+    with db_cursor(commit=True) as cursor:
+        cursor.execute("DELETE FROM medicine_interaction WHERE id=%s", (interaction_id,))
+        if not cursor.rowcount:
+            raise APIError("同服规则不存在", code="not_found", status=404)
+    return ok({"id": interaction_id}, "同服规则已删除")
+
+
 @admin_bp.get("/logs")
 @roles_required("admin")
 def admin_logs():
@@ -386,12 +545,13 @@ def admin_logs():
         where.append("l.method=%s")
         params.append(method)
     if search:
-        where.append("(l.path LIKE %s OR l.action LIKE %s OR l.detail LIKE %s)")
+        where.append("(l.action LIKE %s OR l.detail LIKE %s OR u.name LIKE %s)")
         wildcard = f"%{search}%"
         params.extend([wildcard, wildcard, wildcard])
     where_sql = " AND ".join(where)
     total = query_one(
-        f"SELECT COUNT(*) AS total FROM operation_log l WHERE {where_sql}",
+        f"""SELECT COUNT(*) AS total FROM operation_log l
+            LEFT JOIN `user` u ON u.id=l.user_id WHERE {where_sql}""",
         tuple(params),
     )
     rows = query_all(

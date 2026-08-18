@@ -67,6 +67,9 @@ class Config:
     MAX_CONTENT_LENGTH = int(
         os.getenv("MAX_CONTENT_LENGTH", str((RAG_MAX_FILE_SIZE_MB + 1) * 1024 * 1024))
     )
+    DOCTOR_CREDENTIAL_MAX_FILE_SIZE_MB = max(1, int(os.getenv("DOCTOR_CREDENTIAL_MAX_FILE_SIZE_MB", "8")))
+    DOCTOR_CREDENTIAL_UPLOAD_DIRECTORY = _local_path("DOCTOR_CREDENTIAL_UPLOAD_DIRECTORY", "./data/doctor_credentials")
+    DOCTOR_OCR_LANG = os.getenv("DOCTOR_OCR_LANG", "chi_sim+eng")
 
     HOST = os.getenv("FLASK_HOST", "127.0.0.1")
     PORT = int(os.getenv("FLASK_PORT", "8081"))

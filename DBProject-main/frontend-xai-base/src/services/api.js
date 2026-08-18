@@ -31,6 +31,7 @@ http.interceptors.response.use(function (response) {
   var publicAuthRequest = [
     '/auth/login',
     '/auth/register',
+    '/auth/doctor-credential/ocr',
     '/auth/forgot-password'
   ].some(function (path) { return requestUrl.indexOf(path) !== -1 })
   if (

@@ -1,12 +1,14 @@
 import re
 import secrets
+import json
 
-from flask import Blueprint, session
+from flask import Blueprint, request, session
 from pymysql.err import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from .authz import ROLES, current_user
 from .db import db_cursor, query_one
+from .doctor_credential import inspect_credential, store_credential
 from .utils import APIError, int_value, json_body, ok, text_value, value
 
 
@@ -14,12 +16,12 @@ auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
 
 PHONE_PATTERN = re.compile(r"^\+?\d{6,20}$")
 PROFILE_COLUMNS = {
-    "name": "name",
-    "gender": "gender",
-    "age": "age",
     "email": "email",
-    "emergencyContact": "emergency_contact",
-    "emergency_contact": "emergency_contact",
+}
+IMMUTABLE_PROFILE_FIELDS = {
+    "phone", "role", "name", "gender", "age",
+    "emergencyContact", "emergency_contact",
+    "doctorProfile", "doctor_profile",
 }
 
 
@@ -86,9 +88,21 @@ def _profile(user_id):
     return row
 
 
+@auth_bp.post("/doctor-credential/ocr")
+def doctor_credential_ocr():
+    inspected = inspect_credential(request.files.get("file"))
+    return ok({"ocrText": inspected["text"], "licenseNo": inspected["licenseNo"], "institution": inspected["institution"]}, "资质图片识别完成")
+
+
 @auth_bp.post("/register")
 def register():
-    payload = json_body()
+    if request.mimetype == "multipart/form-data":
+        try:
+            payload = json.loads(request.form.get("payload") or "{}")
+        except (TypeError, ValueError) as exc:
+            raise APIError("注册资料格式错误") from exc
+    else:
+        payload = json_body()
     phone = text_value(payload, "phone", required=True, max_length=20)
     password = text_value(payload, "password", required=True, max_length=128)
     role = text_value(payload, "role", required=True, max_length=20)
@@ -109,6 +123,13 @@ def register():
         max_length=100,
     ) or None
     doctor_values = _doctor_values(payload) if role == "doctor" else None
+    credential = inspect_credential(request.files.get("credential")) if role == "doctor" else None
+    credential_path = None
+    if credential:
+        recognized_no = credential.get("licenseNo") or ""
+        if recognized_no and recognized_no != doctor_values["license_no"]:
+            raise APIError("填写的执业证号与图片识别结果不一致，请核对后重试")
+        credential_path = store_credential(credential)
     recovery_code = _new_recovery_code()
 
     try:
@@ -142,9 +163,11 @@ def register():
                     """
                     INSERT INTO doctor_profile(
                         user_id,license_no,institution,specialty,practice_info,
-                        audit_status,created_at,updated_at
+                        audit_status,credential_original_name,credential_file_path,
+                        credential_sha256,ocr_text,ocr_license_no,ocr_institution,
+                        created_at,updated_at
                     )
-                    VALUES(%s,%s,%s,%s,%s,'pending',NOW(),NOW())
+                    VALUES(%s,%s,%s,%s,%s,'pending',%s,%s,%s,%s,%s,%s,NOW(),NOW())
                     """,
                     (
                         user_id,
@@ -152,6 +175,10 @@ def register():
                         doctor_values["institution"],
                         doctor_values["specialty"] or None,
                         doctor_values["practice_info"] or None,
+                        credential["originalName"], credential_path,
+                        credential["sha256"], credential["text"],
+                        credential["licenseNo"] or None,
+                        credential["institution"] or None,
                     ),
                 )
     except IntegrityError as exc:
@@ -341,6 +368,9 @@ def get_profile():
 def update_profile():
     user = current_user()
     payload = json_body()
+    attempted = IMMUTABLE_PROFILE_FIELDS.intersection(payload)
+    if attempted:
+        raise APIError("姓名、性别、年龄、手机号、紧急联系人及身份/执业信息注册后不可修改")
     assignments = []
     params = []
     seen_columns = set()
@@ -348,31 +378,13 @@ def update_profile():
         if input_name not in payload or column in seen_columns:
             continue
         raw = payload[input_name]
-        if column == "age":
-            parsed = int_value(raw, field_name="age", minimum=0, maximum=150)
-        else:
-            parsed = str(raw).strip() if raw is not None else None
-            if column == "name" and not parsed:
-                raise APIError("name 不能为空")
-            max_lengths = {
-                "name": 50,
-                "gender": 20,
-                "email": 120,
-                "emergency_contact": 100,
-            }
-            if parsed and len(parsed) > max_lengths.get(column, len(parsed)):
-                raise APIError(
-                    f"{input_name} 不能超过 {max_lengths[column]} 个字符"
-                )
-            if column == "gender":
-                parsed = parsed or "unknown"
-                if parsed not in {"male", "female", "unknown"}:
-                    raise APIError("gender 只能是 male、female 或 unknown")
+        parsed = str(raw).strip() if raw is not None else None
+        if parsed and len(parsed) > 120:
+            raise APIError("email 不能超过 120 个字符")
         assignments.append(f"{column}=%s")
         params.append(None if parsed == "" else parsed)
         seen_columns.add(column)
-    doctor_payload = value(payload, "doctorProfile", "doctor_profile")
-    if not assignments and doctor_payload is None:
+    if not assignments:
         raise APIError("没有可更新的资料字段")
 
     with db_cursor(commit=True) as cursor:
@@ -381,25 +393,5 @@ def update_profile():
             cursor.execute(
                 f"UPDATE `user` SET {','.join(assignments)} WHERE id=%s",
                 tuple(params + [user["id"]]),
-            )
-        if doctor_payload is not None:
-            if user.get("role") != "doctor":
-                raise APIError("仅医生可修改执业信息", code="forbidden", status=403)
-            doctor_values = _doctor_values(payload)
-            cursor.execute(
-                """
-                UPDATE doctor_profile
-                SET license_no=%s,institution=%s,specialty=%s,practice_info=%s,
-                    audit_status='pending',audit_reason=NULL,audited_by=NULL,
-                    audited_at=NULL,updated_at=NOW()
-                WHERE user_id=%s
-                """,
-                (
-                    doctor_values["license_no"],
-                    doctor_values["institution"],
-                    doctor_values["specialty"] or None,
-                    doctor_values["practice_info"] or None,
-                    user["id"],
-                ),
             )
     return ok(_profile(user["id"]), "资料已更新")

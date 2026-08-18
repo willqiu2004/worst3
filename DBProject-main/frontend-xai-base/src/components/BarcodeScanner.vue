@@ -4,7 +4,7 @@
       <el-input
         ref="barcodeInput"
         v-model.trim="code"
-        maxlength="80"
+        maxlength="255"
         clearable
         placeholder="点击后使用扫码枪扫描，或手工输入条码"
         @keyup.enter.native="submit">
@@ -80,7 +80,7 @@ export default {
           this.stream = stream
           this.$refs.video.srcObject = stream
           this.detector = new window.BarcodeDetector({
-            formats: ['ean_13', 'ean_8', 'code_128', 'code_39', 'upc_a', 'upc_e']
+            formats: ['qr_code', 'data_matrix', 'ean_13', 'ean_8', 'code_128', 'code_39', 'upc_a', 'upc_e']
           })
           this.cameraMessage = '请将药盒条码置于取景框内'
           this.detectFrame()

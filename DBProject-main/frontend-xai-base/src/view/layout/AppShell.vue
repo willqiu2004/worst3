@@ -42,6 +42,14 @@
           <span class="today">{{ today }}</span>
         </div>
         <div class="top-actions">
+          <el-button
+            v-if="user.role === 'elder'"
+            class="font-size-button"
+            :type="largeFont ? 'primary' : 'default'"
+            icon="el-icon-zoom-in"
+            @click="toggleLargeFont">
+            {{ largeFont ? '标准字体' : '放大字体' }}
+          </el-button>
           <el-select
             v-model="timezone"
             class="timezone-select"
@@ -142,7 +150,8 @@ export default {
       timezone: getTimezone(),
       timezoneOptions: TIMEZONE_OPTIONS,
       reminderTimer: null,
-      notificationTimer: null
+      notificationTimer: null,
+      largeFont: false
     }
   },
   computed: {
@@ -169,6 +178,8 @@ export default {
     }
   },
   created: function () {
+    this.largeFont = this.user.role === 'elder' && window.localStorage.getItem('smart_medbox_large_font') === 'on'
+    this.applyLargeFont()
     window.addEventListener('medbox-session-expired', this.sessionExpired)
     window.addEventListener('medbox-reminder-refresh', this.pollMedicationReminders)
     window.addEventListener('medbox-notifications-changed', this.loadUnread)
@@ -193,8 +204,18 @@ export default {
     if (this.reminderTimer) window.clearInterval(this.reminderTimer)
     if (this.notificationTimer) window.clearInterval(this.notificationTimer)
     if (window.speechSynthesis) window.speechSynthesis.cancel()
+    document.documentElement.classList.remove('elder-large-font')
   },
   methods: {
+    toggleLargeFont: function () {
+      this.largeFont = !this.largeFont
+      window.localStorage.setItem('smart_medbox_large_font', this.largeFont ? 'on' : 'off')
+      this.applyLargeFont()
+      this.$message.success(this.largeFont ? '已开启放大字体' : '已恢复标准字体')
+    },
+    applyLargeFont: function () {
+      document.documentElement.classList.toggle('elder-large-font', this.user.role === 'elder' && this.largeFont)
+    },
     changeTimezone: function (timezone) {
       this.timezone = setTimezone(timezone)
       this.$message.success('显示时区已切换为' + this.timezoneOptions.find(function (item) {
@@ -458,6 +479,7 @@ export default {
 .timezone-select {
   width: 92px;
 }
+.font-size-button { font-weight: 700; }
 
 .timezone-option-detail {
   float: right;
@@ -531,5 +553,7 @@ export default {
   .timezone-select {
     width: 78px;
   }
+  .font-size-button { padding: 9px 10px; }
+  .font-size-button span { display: none; }
 }
 </style>

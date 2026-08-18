@@ -93,6 +93,14 @@
               <el-form-item label="执业说明">
                 <el-input v-model.trim="register.practiceInfo" type="textarea" :rows="3" maxlength="500" show-word-limit placeholder="可补充执业范围等信息"></el-input>
               </el-form-item>
+              <el-form-item label="执业资质图片" prop="credentialFile">
+                <el-upload action="" accept="image/jpeg,image/png,image/webp" :auto-upload="false" :limit="1" :on-change="handleCredentialChange" :on-remove="handleCredentialRemove">
+                  <el-button size="small" type="primary" plain icon="el-icon-upload">上传执业证书 / 营业执照</el-button>
+                  <div slot="tip" class="el-upload__tip">清晰完整原图，JPG/PNG/WEBP，最大 8MB。OCR 识别后仍由管理员人工复核。</div>
+                </el-upload>
+                <div v-if="ocrLoading" class="ocr-note"><i class="el-icon-loading"></i> 正在识别证照文字…</div>
+                <el-alert v-else-if="register.ocrText" title="OCR 识别完成，请核对自动填写的信息" type="success" :closable="false" show-icon></el-alert>
+              </el-form-item>
             </div>
 
             <el-button class="full-button" type="primary" :loading="submitting" @click="submitRegister">创建账号</el-button>
@@ -148,7 +156,7 @@
 </template>
 
 <script>
-import { get, post } from '@/services/api'
+import { get, post, upload } from '@/services/api'
 import { setCurrentUser } from '@/utils/session'
 
 var phonePattern = /^1\d{10}$/
@@ -161,6 +169,7 @@ export default {
     return {
       activeTab: this.$route.query.mode || 'login',
       submitting: false,
+      ocrLoading: false,
       login: { phone: '', password: '' },
       register: {
         role: 'elder',
@@ -175,7 +184,9 @@ export default {
         licenseNumber: '',
         institution: '',
         specialty: '',
-        practiceInfo: ''
+        practiceInfo: '',
+        credentialFile: null,
+        ocrText: ''
       },
       forgot: { phone: '', recoveryCode: '', newPassword: '', confirmPassword: '' },
       recoveryVisible: false,
@@ -227,7 +238,11 @@ export default {
             else callback()
           }.bind(this),
           trigger: 'blur'
-        }]
+        }],
+        credentialFile: [{ validator: function (rule, value, callback) {
+          if (this.register.role === 'doctor' && !this.register.credentialFile) callback(new Error('请上传执业资质图片'))
+          else callback()
+        }.bind(this), trigger: 'change' }]
       },
       forgotRules: {
         phone: [
@@ -251,6 +266,26 @@ export default {
     }
   },
   methods: {
+    handleCredentialChange: function (file) {
+      var raw = file.raw
+      if (!raw) return
+      if (raw.size > 8 * 1024 * 1024) { this.$message.error('资质图片不能超过 8MB'); return }
+      this.register.credentialFile = raw
+      this.register.ocrText = ''
+      var form = new FormData()
+      form.append('file', raw)
+      this.ocrLoading = true
+      upload('/auth/doctor-credential/ocr', form).then(function (data) {
+        this.register.ocrText = data.ocrText || ''
+        if (data.licenseNo) this.register.licenseNumber = data.licenseNo
+        if (data.institution) this.register.institution = data.institution
+        this.$refs.registerForm.validateField('credentialFile')
+      }.bind(this)).catch(function (error) {
+        this.register.credentialFile = null
+        this.$message.error(error.message)
+      }.bind(this)).finally(function () { this.ocrLoading = false }.bind(this))
+    },
+    handleCredentialRemove: function () { this.register.credentialFile = null; this.register.ocrText = '' },
     finishLogin: function (data) {
       var source = data && data.user ? data.user : data
       if (source) setCurrentUser(source)
@@ -286,6 +321,9 @@ export default {
       this.$refs.registerForm.validate(function (valid) {
         if (!valid) return
         var payload = Object.assign({}, this.register)
+        var credentialFile = payload.credentialFile
+        delete payload.credentialFile
+        delete payload.ocrText
         delete payload.confirmPassword
         if (payload.role === 'doctor') {
           payload.doctorProfile = {
@@ -300,7 +338,14 @@ export default {
         delete payload.specialty
         delete payload.practiceInfo
         this.submitting = true
-        post('/auth/register', payload)
+        var request = post('/auth/register', payload)
+        if (payload.role === 'doctor') {
+          var form = new FormData()
+          form.append('payload', JSON.stringify(payload))
+          form.append('credential', credentialFile)
+          request = upload('/auth/register', form)
+        }
+        request
           .then(function (data) {
             this.login.phone = payload.phone
             this.showRecoveryCode(
@@ -495,6 +540,7 @@ export default {
   border-radius: 10px;
   background: #f4f8f6;
 }
+.ocr-note { margin: 10px 0; color: #24755d; }
 
 .doctor-tip,
 .safe-tip {
